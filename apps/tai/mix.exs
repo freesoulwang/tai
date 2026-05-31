@@ -79,11 +79,10 @@ defmodule Tai.Mixfile do
       {:vex, "~> 0.7"},
       {:websockex, "~> 0.4.3"},
       {:credo, "~> 1.0", only: [:dev, :test], runtime: false},
-      {:exvcr, "~> 0.13.0", only: [:dev, :test]},
+      {:exvcr, "~> 0.17.1", only: [:dev, :test]},
       {:logger_file_backend_with_formatters, "~> 0.0.1", only: [:dev, :test]},
       {:logger_file_backend_with_formatters_stackdriver, "~> 0.0.4", only: [:dev, :test]},
       {:echo_boy, "~> 0.6", runtime: false, optional: true},
-      {:mock, "~> 0.3", only: :test},
       {:ex_doc, ">= 0.0.0", only: :dev}
     ]
   end
@@ -103,3 +102,4 @@ defmodule Tai.Mixfile do
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
 end
+
