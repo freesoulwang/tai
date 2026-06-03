@@ -3,6 +3,7 @@ defmodule Tai.VenueAdapters.Binance.StreamSupervisor do
 
   alias Tai.VenueAdapters.Binance.Stream.{
     Connection,
+    ProcessAuth,
     ProcessOptionalChannels,
     ProcessOrderBook,
     RouteOrderBooks
@@ -37,6 +38,7 @@ defmodule Tai.VenueAdapters.Binance.StreamSupervisor do
     system = [
       {RouteOrderBooks, [venue_id: stream.venue.id, order_books: stream.markets]},
       {ProcessOptionalChannels, [venue_id: stream.venue.id]},
+      {ProcessAuth, [venue: stream.venue.id]},
       {Connection, [endpoint: endpoint(), stream: stream, credential: credential]}
     ]
 

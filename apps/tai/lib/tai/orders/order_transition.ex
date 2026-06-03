@@ -1,7 +1,7 @@
 defmodule Tai.Orders.OrderTransition do
   use Ecto.Schema
   import Ecto.Changeset
-  import PolymorphicEmbed, only: [cast_polymorphic_embed: 3]
+  import PolymorphicEmbed
   alias Tai.Orders.Transitions
 
   @type t :: %__MODULE__{}
@@ -17,7 +17,7 @@ defmodule Tai.Orders.OrderTransition do
       type: Ecto.UUID
     )
 
-    field(:transition, PolymorphicEmbed,
+    polymorphic_embeds_one :transition,
       types: [
         accept_create: Transitions.AcceptCreate,
         venue_create_error: Transitions.VenueCreateError,
@@ -41,7 +41,6 @@ defmodule Tai.Orders.OrderTransition do
       ],
       on_type_not_found: :raise,
       on_replace: :update
-    )
 
     timestamps()
   end
