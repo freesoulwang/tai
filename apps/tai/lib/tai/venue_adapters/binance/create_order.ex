@@ -18,7 +18,6 @@ defmodule Tai.VenueAdapters.Binance.CreateOrder do
       side: venue_side,
       type: @limit,
       quantity: order.qty,
-      quote_order_qty: order.qty,
       price: order.price,
       time_in_force: venue_time_in_force
     }
