@@ -8,6 +8,7 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
   @type credential :: Tai.Venue.credential()
 
   @default_snapshot_depth 50
+  @listen_key_refresh_interval 30 * 60 * 1000  # 30 minutes
 
   @spec start_link(
           endpoint: String.t(),
@@ -19,7 +20,8 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
 
     routes = %{
       markets: stream.venue.id |> Stream.RouteOrderBooks.to_name(),
-      optional_channels: stream.venue.id |> Stream.ProcessOptionalChannels.to_name()
+      optional_channels: stream.venue.id |> Stream.ProcessOptionalChannels.to_name(),
+      auth: stream.venue.id |> Stream.ProcessAuth.process_name()
     }
 
     state = %Tai.Venues.Streams.ConnectionAdapter.State{
@@ -38,8 +40,24 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
       }
     }
 
+    # If we have credentials, get a listen key for user data stream
+    ws_endpoint =
+      case credential do
+        {_id, creds} ->
+          case create_listen_key(creds) do
+            {:ok, listen_key} ->
+              # Schedule listen key refresh
+              Process.send_after(self(), {:refresh_listen_key, creds, listen_key}, @listen_key_refresh_interval)
+              "#{endpoint}/#{listen_key}"
+            {:error, _reason} ->
+              endpoint
+          end
+        nil ->
+          endpoint
+      end
+
     name = stream.venue.id |> process_name()
-    {:ok, pid} = WebSockex.start_link(endpoint, __MODULE__, state, name: name)
+    {:ok, pid} = WebSockex.start_link(ws_endpoint, __MODULE__, state, name: name)
 
     snapshot_order_books(stream.markets, snapshot_depth)
     {:ok, pid}
@@ -50,7 +68,9 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
   ]
   @impl true
   def subscribe(:init, state) do
-    send(self(), {:subscribe, :depth})
+    if Enum.any?(state.markets) do
+      send(self(), {:subscribe, :depth})
+    end
 
     state.channels
     |> Enum.each(fn c ->
@@ -115,9 +135,7 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
   end
 
   @impl true
-  def on_msg(%{"id" => id, "result" => nil}, _received_at_, state) do
-    requests = Map.delete(state.requests, id)
-    state = %{state | requests: requests}
+  def on_msg(%{"id" => _id, "result" => nil}, _received_at_, state) do
     {:ok, state}
   end
 
@@ -127,9 +145,41 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
     {:ok, state}
   end
 
+  # User Data Stream: executionReport (order updates)
+  @impl true
+  def on_msg(%{"e" => "executionReport"} = msg, received_at_, state) do
+    msg |> forward(:auth, received_at_, state)
+    {:ok, state}
+  end
+
+  # User Data Stream: outboundAccountPosition, balanceUpdate etc
+  @impl true
+  def on_msg(%{"e" => "outboundAccountPosition"}, _received_at_, state) do
+    {:ok, state}
+  end
+
+  @impl true
+  def on_msg(%{"e" => "balanceUpdate"}, _received_at_, state) do
+    {:ok, state}
+  end
+
   @impl true
   def on_msg(msg, received_at_, state) do
     msg |> forward(:optional_channels, received_at_, state)
+    {:ok, state}
+  end
+
+  # Handle listen key refresh
+  @impl true
+  def handle_info({:refresh_listen_key, creds, listen_key}, state) do
+    case refresh_listen_key(creds, listen_key) do
+      :ok ->
+        Process.send_after(self(), {:refresh_listen_key, creds, listen_key}, @listen_key_refresh_interval)
+      {:error, _reason} ->
+        # Retry in 5 seconds
+        Process.send_after(self(), {:refresh_listen_key, creds, listen_key}, 5000)
+    end
+
     {:ok, state}
   end
 
@@ -154,5 +204,35 @@ defmodule Tai.VenueAdapters.Binance.Stream.Connection do
     state.routes
     |> Map.fetch!(to)
     |> GenServer.cast({msg, received_at})
+  end
+
+  # Binance User Data Stream: create listen key
+  defp create_listen_key(creds) do
+    url = "https://api.binance.com/api/v3/userDataStream"
+    headers = [{"X-MBX-APIKEY", creds.api_key}]
+
+    case HTTPoison.post(url, "", headers) do
+      {:ok, %HTTPoison.Response{status_code: 200, body: body}} ->
+        case Jason.decode(body) do
+          {:ok, %{"listenKey" => listen_key}} -> {:ok, listen_key}
+          _ -> {:error, :invalid_response}
+        end
+      {:ok, %HTTPoison.Response{status_code: code, body: body}} ->
+        {:error, {:http_error, code, body}}
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Binance User Data Stream: keepalive (PUT)
+  defp refresh_listen_key(creds, listen_key) do
+    url = "https://api.binance.com/api/v3/userDataStream"
+    headers = [{"X-MBX-APIKEY", creds.api_key}]
+    body = URI.encode_query(%{listenKey: listen_key})
+
+    case HTTPoison.put(url, body, headers) do
+      {:ok, %HTTPoison.Response{status_code: 200}} -> :ok
+      _ -> {:error, :refresh_failed}
+    end
   end
 end
